@@ -1,10 +1,12 @@
 import 'package:flutter/services.dart';
+
 import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/widgets.dart';
+
 import '../platform_util.dart';
 import '_static_channel.dart';
 
@@ -103,6 +105,9 @@ class CustomPlatformViewController
   Completer<void> _creatingCompleter = Completer<void>();
   int _textureId = 0;
   bool _isDisposed = false;
+  bool _initializing = false;
+  bool _ownsNativeView = false;
+  Future<void>? _disposeFuture;
 
   Future<void> get ready => _creatingCompleter.future;
 
@@ -124,51 +129,69 @@ class CustomPlatformViewController
     Function(int id)? onPlatformViewCreated,
     dynamic arguments,
   }) async {
-    if (_isDisposed) {
+    if (_isDisposed || _initializing) {
       return;
     }
-    _textureId = (await _pluginChannel.invokeMethod<int>(
-      'createInAppWebView',
-      arguments,
-    ))!;
-
-    _methodChannel = MethodChannel(
-      'com.pichillilorenzo/custom_platform_view_$_textureId',
-    );
-    _eventChannel = EventChannel(
-      'com.pichillilorenzo/custom_platform_view_${_textureId}_events',
-    );
-    _eventStreamSubscription = _eventChannel.receiveBroadcastStream().listen((
-      event,
-    ) {
-      final map = event as Map<dynamic, dynamic>;
-      switch (map['type']) {
-        case 'cursorChanged':
-          _cursorStreamController.add(_getCursorByName(map['value']));
-          break;
+    _initializing = true;
+    try {
+      final textureId = (await _pluginChannel.invokeMethod<int>(
+        'createInAppWebView',
+        arguments,
+      ))!;
+      if (_isDisposed) {
+        await _pluginChannel.invokeMethod('dispose', {'id': textureId});
+        return;
       }
-    });
+      _textureId = textureId;
+      _ownsNativeView = true;
 
-    _methodChannel.setMethodCallHandler((call) {
-      throw MissingPluginException('Unknown method ${call.method}');
-    });
+      _methodChannel = MethodChannel(
+        'com.pichillilorenzo/custom_platform_view_$_textureId',
+      );
+      _eventChannel = EventChannel(
+        'com.pichillilorenzo/custom_platform_view_${_textureId}_events',
+      );
+      _eventStreamSubscription = _eventChannel.receiveBroadcastStream().listen((
+        event,
+      ) {
+        final map = event as Map<dynamic, dynamic>;
+        switch (map['type']) {
+          case 'cursorChanged':
+            _cursorStreamController.add(_getCursorByName(map['value']));
+            break;
+        }
+      });
 
-    value = value.copyWith(isInitialized: true);
+      _methodChannel.setMethodCallHandler((call) {
+        throw MissingPluginException('Unknown method ${call.method}');
+      });
 
-    _creatingCompleter.complete();
+      value = value.copyWith(isInitialized: true);
 
-    onPlatformViewCreated?.call(_textureId);
+      if (!_isDisposed) onPlatformViewCreated?.call(_textureId);
+    } finally {
+      if (!_creatingCompleter.isCompleted) _creatingCompleter.complete();
+    }
   }
 
   @override
-  Future<void> dispose() async {
-    await _creatingCompleter.future;
-    if (!_isDisposed) {
-      _isDisposed = true;
+  Future<void> dispose() => _disposeFuture ??= _disposeNativeView();
+
+  Future<void> _disposeNativeView() async {
+    _isDisposed = true;
+    if (_initializing) await _creatingCompleter.future;
+    if (!_creatingCompleter.isCompleted) _creatingCompleter.complete();
+    try {
       await _eventStreamSubscription?.cancel();
-      await _pluginChannel.invokeMethod('dispose', {"id": _textureId});
+      if (_ownsNativeView) {
+        _methodChannel.setMethodCallHandler(null);
+        await _pluginChannel.invokeMethod('dispose', {'id': _textureId});
+        _ownsNativeView = false;
+      }
+    } finally {
+      await _cursorStreamController.close();
+      super.dispose();
     }
-    super.dispose();
   }
 
   /// Limits the number of frames per second to the given value.
@@ -306,6 +329,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
   final _focusNode = FocusNode();
 
   StreamSubscription? _cursorSubscription;
+  Timer? _focusRetry;
 
   late final AppLifecycleListener _listener;
 
@@ -319,8 +343,9 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
 
     _controller.initialize(
       onPlatformViewCreated: (id) {
+        if (!mounted) return;
         widget.onPlatformViewCreated?.call(id);
-        setState(() {});
+        if (mounted) setState(() {});
       },
       arguments: widget.creationParams,
     );
@@ -344,6 +369,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
     });
 
     _cursorSubscription = _controller._cursor.listen((cursor) {
+      if (!mounted) return;
       setState(() {
         _cursor = cursor;
       });
@@ -393,8 +419,9 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
 
                   if (!_focusNode.hasFocus) {
                     _focusNode.requestFocus();
-                    Future.delayed(const Duration(milliseconds: 50), () {
-                      if (!_focusNode.hasFocus) {
+                    _focusRetry?.cancel();
+                    _focusRetry = Timer(const Duration(milliseconds: 50), () {
+                      if (mounted && !_focusNode.hasFocus) {
                         _focusNode.requestFocus();
                       }
                     });
@@ -501,9 +528,12 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
   }
 
   void _reportSurfaceSize() async {
+    if (!mounted || _controller._isDisposed) return;
+    await _controller.ready;
+    if (!mounted || _controller._isDisposed || !_controller.value.isInitialized)
+      return;
     final box = _key.currentContext?.findRenderObject() as RenderBox?;
-    if (box != null) {
-      await _controller.ready;
+    if (box != null && box.attached && box.hasSize) {
       unawaited(
         _controller._setSize(
           box.size,
@@ -514,9 +544,12 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
   }
 
   void _reportWidgetPosition() async {
+    if (!mounted || _controller._isDisposed) return;
+    await _controller.ready;
+    if (!mounted || _controller._isDisposed || !_controller.value.isInitialized)
+      return;
     final box = _key.currentContext?.findRenderObject() as RenderBox?;
-    if (box != null) {
-      await _controller.ready;
+    if (box != null && box.attached && box.hasSize) {
       final position = box.localToGlobal(Offset.zero);
       unawaited(
         _controller._setPosition(
@@ -529,11 +562,12 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
 
   @override
   void dispose() {
-    super.dispose();
     _platformUtil.removeListener(this);
+    _focusRetry?.cancel();
     _cursorSubscription?.cancel();
     _controller.dispose();
     _focusNode.dispose();
     _listener.dispose();
+    super.dispose();
   }
 }

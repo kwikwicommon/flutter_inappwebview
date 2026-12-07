@@ -111,6 +111,7 @@ namespace flutter_inappwebview_plugin
     std::unique_ptr<PrintJobManager> printJobManager;
     std::shared_ptr<InAppWebViewSettings> settings;
     InAppBrowser* inAppBrowser = nullptr;
+    HWND flutterViewWindow = nullptr;
     std::unique_ptr<UserContentController> userContentController;
 
     InAppWebView(const FlutterInappwebviewWindowsPlugin* plugin, const InAppWebViewCreationParams& params, const HWND parentWindow,
@@ -273,4 +274,4 @@ namespace flutter_inappwebview_plugin
     HRESULT onCallJsHandler(const bool& isMainFrame, ICoreWebView2WebMessageReceivedEventArgs* args);
   };
 }
-#endif //FLUTTER_INAPPWEBVIEW_PLUGIN_IN_APP_WEBVIEW_H_
+#endif  // FLUTTER_INAPPWEBVIEW_PLUGIN_IN_APP_WEBVIEW_H_

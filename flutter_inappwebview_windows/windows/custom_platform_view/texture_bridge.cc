@@ -37,10 +37,15 @@ namespace flutter_inappwebview_plugin
 
   TextureBridge::~TextureBridge()
   {
-    const std::lock_guard<std::mutex> lock(mutex_);
-    StopInternal();
+    Dispose();
+  }
+
+  void TextureBridge::Dispose()
+  {
+    Stop();
     if (capture_item_) {
       capture_item_->remove_Closed(on_closed_token_);
+      capture_item_ = nullptr;
     }
   }
 
@@ -91,21 +96,41 @@ namespace flutter_inappwebview_plugin
 
   void TextureBridge::Stop()
   {
-    const std::lock_guard<std::mutex> lock(mutex_);
-    StopInternal();
+    winrt::com_ptr<ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePool> pool;
+    winrt::com_ptr<ABI::Windows::Graphics::Capture::IGraphicsCaptureSession> session;
+    EventRegistrationToken frame_token = {};
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      is_running_ = false;
+      pool = std::move(frame_pool_);
+      session = std::move(capture_session_);
+      frame_token = on_frame_arrived_token_;
+      on_frame_arrived_token_ = {};
+      StopInternal();
+    }
+    // Closing a frame pool may wait for a callback that also needs mutex_.
+    if (pool) {
+      pool->remove_FrameArrived(frame_token);
+    }
+    if (session) {
+      auto closable = session.try_as<ABI::Windows::Foundation::IClosable>();
+      if (closable) {
+        closable->Close();
+      }
+    }
+    if (pool) {
+      auto closable = pool.try_as<ABI::Windows::Foundation::IClosable>();
+      if (closable) {
+        closable->Close();
+      }
+    }
   }
 
   void TextureBridge::StopInternal()
   {
-    if (is_running_) {
-      is_running_ = false;
-      frame_pool_->remove_FrameArrived(on_frame_arrived_token_);
-      auto closable =
-        capture_session_.try_as<ABI::Windows::Foundation::IClosable>();
-      assert(closable);
-      closable->Close();
-      capture_session_ = nullptr;
-    }
+    is_running_ = false;
+    last_frame_ = nullptr;
+    last_frame_timestamp_.reset();
   }
 
   void TextureBridge::OnFrameArrived()
@@ -129,6 +154,10 @@ namespace flutter_inappwebview_plugin
         last_frame_ =
           TryGetDXGIInterfaceFromObject<ID3D11Texture2D>(frame_surface);
         has_frame = !ShouldDropFrame();
+      }
+      auto closable = frame.try_as<ABI::Windows::Foundation::IClosable>();
+      if (closable) {
+        closable->Close();
       }
     }
 

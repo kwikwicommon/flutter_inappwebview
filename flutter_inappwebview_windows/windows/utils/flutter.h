@@ -139,18 +139,15 @@ namespace flutter_inappwebview_plugin
     return std::nullopt;
   }
 
-  template<typename T>
-  static inline T get_fl_map_value(const flutter::EncodableMap& map, const char* key, const T& defaultValue)
-  {
-    auto optional = get_optional_fl_map_value<T>(map, key);
-    return !optional.has_value() ? defaultValue : optional.value();
-  }
-
   template<typename T, typename std::enable_if<(is_mappish<T>::value && !std::is_same<T, flutter::EncodableMap>::value)>::type* = nullptr>
   static inline std::optional<T> get_optional_fl_map_value(const flutter::EncodableMap& map, const char* key)
   {
     using K = typename T::key_type;
     using V = typename T::mapped_type;
+
+    if (!fl_map_contains_not_null(map, key)) {
+      return std::nullopt;
+    }
 
     auto flMap = std::get_if<flutter::EncodableMap>(&map.at(make_fl_value(key)));
     if (flMap) {
@@ -175,6 +172,10 @@ namespace flutter_inappwebview_plugin
   {
     using V = typename T::value_type;
 
+    if (!fl_map_contains_not_null(map, key)) {
+      return std::nullopt;
+    }
+
     auto flList = std::get_if<flutter::EncodableList>(&map.at(make_fl_value(key)));
     if (flList) {
       T vecValue;
@@ -190,6 +191,13 @@ namespace flutter_inappwebview_plugin
   static inline std::vector<T> get_fl_map_value(const flutter::EncodableMap& map, const char* key, const std::vector<T>& defaultValue)
   {
     auto optional = get_optional_fl_map_value<std::vector<T>>(map, key);
+    return !optional.has_value() ? defaultValue : optional.value();
+  }
+  // All optional-value overloads must be visible during template definition.
+  template<typename T>
+  static inline T get_fl_map_value(const flutter::EncodableMap& map, const char* key, const T& defaultValue)
+  {
+    auto optional = get_optional_fl_map_value<T>(map, key);
     return !optional.has_value() ? defaultValue : optional.value();
   }
 }

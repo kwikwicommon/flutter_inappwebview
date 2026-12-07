@@ -114,11 +114,15 @@ namespace flutter_inappwebview_plugin
   template <typename T>
   static inline std::basic_string<T> join(const std::vector<std::basic_string<T>>& vec, const std::basic_string<T>& delim)
   {
-    return vec.empty() ? std::basic_string<T>{ "" } : /* leave early if there are no items in the list */
+    return vec.empty() ? std::basic_string<T>{} : /* leave early if there are no items in the list */
       std::accumulate( /* otherwise, accumulate */
         ++vec.begin(), vec.end(), /* the range 2nd to after-last */
         *vec.begin(), /* and start accumulating with the first item */
-        [delim](auto& a, auto& b) { return a + delim + b; });
+        [&delim](std::basic_string<T> a, const std::basic_string<T>& b) {
+          a += delim;
+          a += b;
+          return a;
+        });
   }
 
   template <typename T>

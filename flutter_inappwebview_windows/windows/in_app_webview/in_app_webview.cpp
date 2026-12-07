@@ -3631,21 +3631,24 @@ namespace flutter_inappwebview_plugin
       auto scaled_x = static_cast<int>(x * scale_factor);
       auto scaled_y = static_cast<int>(y * scale_factor);
 
-      auto titleBarHeight = ((GetSystemMetrics(SM_CYCAPTION) + GetSystemMetrics(SM_CYFRAME)) * scale_factor) + GetSystemMetrics(SM_CXPADDEDBORDER);
-      auto borderWidth = (GetSystemMetrics(SM_CXBORDER) + GetSystemMetrics(SM_CXPADDEDBORDER)) * scale_factor;
-
-      RECT flutterWindowRect;
-      HWND flutterWindowHWnd = plugin->registrar->GetView()->GetNativeWindow();
-      GetWindowRect(flutterWindowHWnd, &flutterWindowRect);
+      HWND flutterWindowHWnd =
+          flutterViewWindow
+              ? flutterViewWindow
+              : (plugin->registrar->GetView()
+                     ? plugin->registrar->GetView()->GetNativeWindow()
+                     : nullptr);
+      if (!flutterWindowHWnd || !IsWindow(flutterWindowHWnd)) {
+        return;
+      }
+      POINT origin{scaled_x, scaled_y};
+      if (!ClientToScreen(flutterWindowHWnd, &origin)) {
+        return;
+      }
 
       HWND webViewHWnd;
       if (succeededOrLog(webViewController->get_ParentWindow(&webViewHWnd))) {
-        ::SetWindowPos(webViewHWnd,
-          nullptr,
-          static_cast<int>(flutterWindowRect.left + scaled_x - borderWidth),
-          static_cast<int>(flutterWindowRect.top + scaled_y - titleBarHeight),
-          0, 0,
-          SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+        ::SetWindowPos(webViewHWnd, nullptr, origin.x, origin.y, 0, 0,
+                       SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
       }
     }
   }

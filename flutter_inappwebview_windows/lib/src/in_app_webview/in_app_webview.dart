@@ -331,6 +331,7 @@ class WindowsInAppWebViewWidget extends PlatformInAppWebViewWidget {
     return CustomPlatformView(
       onPlatformViewCreated: _onPlatformViewCreated,
       creationParams: <String, dynamic>{
+        'flutterViewId': View.of(context).viewId,
         'initialUrlRequest': params.initialUrlRequest?.toMap(),
         'initialFile': params.initialFile,
         'initialData': params.initialData?.toMap(),

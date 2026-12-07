@@ -200,7 +200,16 @@ namespace flutter_inappwebview_plugin
   {
     debugLog("dealloc CustomPlatformView");
     event_sink_ = nullptr;
-    texture_registrar_->UnregisterTexture(texture_id_, nullptr);
+    if (view) {
+      view->onSurfaceSizeChanged(nullptr);
+      view->onCursorChanged(nullptr);
+    }
+    texture_bridge_->Dispose();
+    texture_bridge_->SetOnFrameAvailable(nullptr);
+    // Raster callbacks may still use the texture until unregistration completes.
+    auto bridge = std::shared_ptr<TextureBridge>(std::move(texture_bridge_));
+    auto texture = std::shared_ptr<flutter::TextureVariant>(std::move(flutter_texture_));
+    texture_registrar_->UnregisterTexture(texture_id_, [bridge, texture]() {});
   }
 
   void CustomPlatformView::RegisterEventHandlers()

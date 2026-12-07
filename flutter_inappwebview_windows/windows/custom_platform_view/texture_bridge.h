@@ -30,6 +30,7 @@ namespace flutter_inappwebview_plugin
 
     bool Start();
     void Stop();
+    void Dispose();
 
     void SetOnFrameAvailable(FrameAvailableCallback callback)
     {

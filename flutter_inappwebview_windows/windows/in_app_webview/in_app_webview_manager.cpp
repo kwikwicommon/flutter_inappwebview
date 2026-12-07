@@ -120,14 +120,31 @@ namespace flutter_inappwebview_plugin
     auto keepAliveId = get_optional_fl_map_value<std::string>(*arguments, "keepAliveId");
     auto windowId = get_optional_fl_map_value<int64_t>(*arguments, "windowId");
 
-    RECT bounds;
-    GetClientRect(plugin->registrar->GetView()->GetNativeWindow(), &bounds);
+    const auto flutterViewId =
+        get_optional_fl_map_value<int64_t>(*arguments, "flutterViewId");
+    const auto flutterView =
+        flutterViewId.has_value()
+            ? plugin->registrar->GetViewById(flutterViewId.value())
+            : nullptr;
+    const auto flutterWindow =
+        flutterView
+            ? flutterView->GetNativeWindow()
+            : (flutterViewId.has_value() || !plugin->registrar->GetView()
+                   ? nullptr
+                   : plugin->registrar->GetView()->GetNativeWindow());
+    if (!flutterWindow || !IsWindow(flutterWindow)) {
+      result_->Error("flutter_view_unavailable",
+                     "The Flutter view has been destroyed.");
+      return;
+    }
 
-    auto hwnd = CreateWindowEx(0, windowClass_.lpszClassName, L"", 0, 0,
-      0, bounds.right - bounds.left, bounds.bottom - bounds.top,
-      plugin->registrar->GetView()->GetNativeWindow(),
-      nullptr,
-      windowClass_.hInstance, nullptr);
+    RECT bounds;
+    GetClientRect(flutterWindow, &bounds);
+
+    auto hwnd =
+        CreateWindowEx(0, windowClass_.lpszClassName, L"", 0, 0, 0,
+                       bounds.right - bounds.left, bounds.bottom - bounds.top,
+                       flutterWindow, nullptr, windowClass_.hInstance, nullptr);
 
     if (keepAliveId.has_value() && map_contains(keepAliveWebViews, keepAliveId.value())) {
       auto webView = std::move(keepAliveWebViews.at(keepAliveId.value())->view);
@@ -148,66 +165,80 @@ namespace flutter_inappwebview_plugin
 
     auto initialSettings = std::make_shared<InAppWebViewSettings>(settingsMap);
 
-    InAppWebView::createInAppWebViewEnv(hwnd, true, webViewEnvironment, initialSettings,
-      [=](wil::com_ptr<ICoreWebView2Environment> webViewEnv,
-        wil::com_ptr<ICoreWebView2Controller> webViewController,
-        wil::com_ptr<ICoreWebView2CompositionController> webViewCompositionController)
-      {
-        if (plugin && webViewEnv && webViewController && webViewCompositionController) {
-          std::optional<std::vector<std::shared_ptr<UserScript>>> initialUserScripts = initialUserScriptList.has_value() ?
-            functional_map(initialUserScriptList.value(), [](const flutter::EncodableValue& map) { return std::make_shared<UserScript>(std::get<flutter::EncodableMap>(map)); }) :
-            std::optional<std::vector<std::shared_ptr<UserScript>>>{};
+    InAppWebView::createInAppWebViewEnv(
+        hwnd, true, webViewEnvironment, initialSettings,
+        [=](wil::com_ptr<ICoreWebView2Environment> webViewEnv,
+            wil::com_ptr<ICoreWebView2Controller> webViewController,
+            wil::com_ptr<ICoreWebView2CompositionController>
+                webViewCompositionController) {
+          if (plugin && IsWindow(hwnd) && webViewEnv && webViewController &&
+              webViewCompositionController) {
+            std::optional<std::vector<std::shared_ptr<UserScript>>>
+                initialUserScripts =
+                    initialUserScriptList.has_value()
+                        ? functional_map(
+                              initialUserScriptList.value(),
+                              [](const flutter::EncodableValue& map) {
+                                return std::make_shared<UserScript>(
+                                    std::get<flutter::EncodableMap>(map));
+                              })
+                        : std::optional<
+                              std::vector<std::shared_ptr<UserScript>>>{};
 
-          InAppWebViewCreationParams params = {
-            "",
-            std::move(initialSettings),
-            initialUserScripts
-          };
+            InAppWebViewCreationParams params = {"", std::move(initialSettings),
+                                                 initialUserScripts};
 
-          auto inAppWebView = std::make_unique<InAppWebView>(plugin, params, hwnd, std::move(webViewEnv), std::move(webViewController), std::move(webViewCompositionController));
+            auto inAppWebView = std::make_unique<InAppWebView>(
+                plugin, params, hwnd, std::move(webViewEnv),
+                std::move(webViewController),
+                std::move(webViewCompositionController));
+            inAppWebView->flutterViewWindow = flutterWindow;
 
-          std::optional<std::shared_ptr<URLRequest>> urlRequest = urlRequestMap.has_value() ? std::make_shared<URLRequest>(urlRequestMap.value()) : std::optional<std::shared_ptr<URLRequest>>{};
-          if (urlRequest.has_value()) {
-            inAppWebView->loadUrl(urlRequest.value());
+            std::optional<std::shared_ptr<URLRequest>> urlRequest =
+                urlRequestMap.has_value()
+                    ? std::make_shared<URLRequest>(urlRequestMap.value())
+                    : std::optional<std::shared_ptr<URLRequest>>{};
+            if (urlRequest.has_value()) {
+              inAppWebView->loadUrl(urlRequest.value());
+            } else if (initialFile.has_value()) {
+              inAppWebView->loadFile(initialFile.value());
+            } else if (initialDataMap.has_value()) {
+              inAppWebView->loadData(get_fl_map_value<std::string>(
+                  initialDataMap.value(), "data"));
+            }
+
+            if (windowId.has_value() &&
+                map_contains(windowWebViews, windowId.value())) {
+              auto windowWebViewArgs =
+                  windowWebViews.at(windowId.value()).get();
+              windowWebViewArgs->args->put_NewWindow(
+                  inAppWebView->webView.get());
+              windowWebViewArgs->args->put_Handled(TRUE);
+              windowWebViewArgs->deferral->Complete();
+              windowWebViews.erase(windowId.value());
+            }
+
+            auto customPlatformView = std::make_unique<CustomPlatformView>(
+                plugin->registrar->messenger(),
+                plugin->registrar->texture_registrar(), graphics_context(),
+                hwnd, std::move(inAppWebView));
+
+            auto textureId = customPlatformView->texture_id();
+
+            if (keepAliveId.has_value()) {
+              customPlatformView->view->initChannel(keepAliveId.value(),
+                                                    std::nullopt);
+              keepAliveWebViews.insert(
+                  {keepAliveId.value(), std::move(customPlatformView)});
+            } else {
+              customPlatformView->view->initChannel(textureId, std::nullopt);
+              webViews.insert({textureId, std::move(customPlatformView)});
+            }
+            result_->Success(textureId);
+          } else {
+            result_->Error("0", "Cannot create the InAppWebView instance!");
           }
-          else if (initialFile.has_value()) {
-            inAppWebView->loadFile(initialFile.value());
-          }
-          else if (initialDataMap.has_value()) {
-            inAppWebView->loadData(get_fl_map_value<std::string>(initialDataMap.value(), "data"));
-          }
-
-          if (windowId.has_value() && map_contains(windowWebViews, windowId.value())) {
-            auto windowWebViewArgs = windowWebViews.at(windowId.value()).get();
-            windowWebViewArgs->args->put_NewWindow(inAppWebView->webView.get());
-            windowWebViewArgs->args->put_Handled(TRUE);
-            windowWebViewArgs->deferral->Complete();
-            windowWebViews.erase(windowId.value());
-          }
-
-          auto customPlatformView = std::make_unique<CustomPlatformView>(plugin->registrar->messenger(),
-            plugin->registrar->texture_registrar(),
-            graphics_context(),
-            hwnd,
-            std::move(inAppWebView));
-
-          auto textureId = customPlatformView->texture_id();
-
-          if (keepAliveId.has_value()) {
-            customPlatformView->view->initChannel(keepAliveId.value(), std::nullopt);
-            keepAliveWebViews.insert({ keepAliveId.value(), std::move(customPlatformView) });
-          }
-          else {
-            customPlatformView->view->initChannel(textureId, std::nullopt);
-            webViews.insert({ textureId, std::move(customPlatformView) });
-          }
-          result_->Success(textureId);
-        }
-        else {
-          result_->Error("0", "Cannot create the InAppWebView instance!");
-        }
-      }
-    );
+        });
   }
 
   void InAppWebViewManager::disposeKeepAlive(const std::string& keepAliveId)
