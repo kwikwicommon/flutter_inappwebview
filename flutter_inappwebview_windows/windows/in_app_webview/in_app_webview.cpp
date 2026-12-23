@@ -1,4 +1,5 @@
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <limits>
@@ -2061,6 +2062,15 @@ namespace flutter_inappwebview_plugin
     }
 
     std::wstring url = utf8_to_wide(urlRequest->url.value());
+
+    // NavigateWithWebResourceRequest only supports HTTP and HTTPS requests.
+    const bool is_http_request =
+      _wcsnicmp(url.c_str(), L"http://", 7) == 0 ||
+      _wcsnicmp(url.c_str(), L"https://", 8) == 0;
+    if (!is_http_request) {
+      failedLog(webView->Navigate(url.c_str()));
+      return;
+    }
 
     wil::com_ptr<ICoreWebView2Environment2> webViewEnv2;
     wil::com_ptr<ICoreWebView2_2> webView2;
