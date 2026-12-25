@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 
@@ -24,7 +25,7 @@ namespace flutter_inappwebview_plugin
     typedef std::function<void(Size size)> SurfaceSizeChangedCallback;
     typedef std::chrono::duration<double, std::milli> FrameDuration;
 
-    TextureBridge(GraphicsContext* graphics_context,
+    TextureBridge(const std::shared_ptr<GraphicsContext>& graphics_context,
       ABI::Windows::UI::Composition::IVisual* visual);
     virtual ~TextureBridge();
 
@@ -48,7 +49,8 @@ namespace flutter_inappwebview_plugin
   protected:
     bool is_running_ = false;
 
-    const GraphicsContext* graphics_context_;
+    // The raster thread can still use the device until texture unregistration.
+    std::shared_ptr<const GraphicsContext> graphics_context_;
     std::mutex mutex_;
     std::optional<FrameDuration> frame_duration_ = std::nullopt;
 

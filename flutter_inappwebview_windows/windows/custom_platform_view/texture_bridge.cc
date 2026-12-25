@@ -13,7 +13,7 @@ namespace flutter_inappwebview_plugin
 {
   const int kNumBuffers = 1;
 
-  TextureBridge::TextureBridge(GraphicsContext* graphics_context,
+  TextureBridge::TextureBridge(const std::shared_ptr<GraphicsContext>& graphics_context,
     ABI::Windows::UI::Composition::IVisual* visual)
     : graphics_context_(graphics_context)
   {

@@ -7,7 +7,7 @@
 namespace flutter_inappwebview_plugin
 {
   TextureBridgeGpu::TextureBridgeGpu(
-    GraphicsContext* graphics_context,
+    const std::shared_ptr<GraphicsContext>& graphics_context,
     ABI::Windows::UI::Composition::IVisual* visual)
     : TextureBridge(graphics_context, visual)
   {

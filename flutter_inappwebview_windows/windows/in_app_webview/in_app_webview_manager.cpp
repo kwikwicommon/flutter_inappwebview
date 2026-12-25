@@ -21,42 +21,52 @@ namespace flutter_inappwebview_plugin
     : plugin(plugin),
     ChannelDelegate(plugin->registrar->messenger(), InAppWebViewManager::METHOD_CHANNEL_NAME)
   {
-    if (!rohelper_) {
-      rohelper_ = std::make_unique<rx::RoHelper>(RO_INIT_SINGLETHREADED);
-
-      if (rohelper_->WinRtAvailable()) {
-        DispatcherQueueOptions options{ sizeof(DispatcherQueueOptions),
-                                       DQTYPE_THREAD_CURRENT, DQTAT_COM_STA };
-
-        if (FAILED(rohelper_->CreateDispatcherQueueController(
-          options, dispatcher_queue_controller_.put()))) {
-          std::cerr << "Creating DispatcherQueueController failed." << std::endl;
-          return;
-        }
-
-        if (!isGraphicsCaptureSessionSupported()) {
-          std::cerr << "Windows::Graphics::Capture::GraphicsCaptureSession is not "
-            "supported."
-            << std::endl;
-          return;
-        }
-
-        graphics_context_ = std::make_unique<GraphicsContext>(rohelper_.get());
-        compositor_ = graphics_context_->CreateCompositor();
-        if (compositor_) {
-          // fix for KernelBase.dll RaiseFailFastException
-          // when app is closing 
-          compositor_->AddRef();
-        }
-        valid_ = graphics_context_->IsValid();
-      }
-    }
-
     windowClass_.lpszClassName = CustomPlatformView::CLASS_NAME;
     windowClass_.lpfnWndProc = &DefWindowProc;
     windowClass_.style |= CS_NOCLOSE;
 
     RegisterClass(&windowClass_);
+  }
+
+  std::shared_ptr<GraphicsContext> InAppWebViewManager::acquireGraphicsContext()
+  {
+    // Only embedded views need capture. Let the last texture release the D3D
+    // device instead of running its destructor during DLL_PROCESS_DETACH.
+    if (auto context = graphics_context_.lock()) {
+      return context;
+    }
+    if (!rohelper_) {
+      rohelper_ = std::make_shared<rx::RoHelper>(RO_INIT_SINGLETHREADED);
+    }
+    if (!rohelper_->WinRtAvailable()) {
+      return nullptr;
+    }
+    if (!dispatcher_queue_controller_) {
+      DispatcherQueueOptions options{ sizeof(DispatcherQueueOptions),
+                                     DQTYPE_THREAD_CURRENT, DQTAT_COM_STA };
+      if (FAILED(rohelper_->CreateDispatcherQueueController(
+        options, dispatcher_queue_controller_.put()))) {
+        std::cerr << "Creating DispatcherQueueController failed." << std::endl;
+        return nullptr;
+      }
+    }
+    if (!isGraphicsCaptureSessionSupported()) {
+      return nullptr;
+    }
+    auto context = std::make_shared<GraphicsContext>(rohelper_.get());
+    if (!context->IsValid()) {
+      return nullptr;
+    }
+    if (!compositor_) {
+      compositor_ = context->CreateCompositor();
+      if (!compositor_) {
+        return nullptr;
+      }
+      // Keep the existing process-wide compositor shutdown workaround.
+      compositor_->AddRef();
+    }
+    graphics_context_ = context;
+    return context;
   }
 
   void InAppWebViewManager::HandleMethodCall(const flutter::MethodCall<flutter::EncodableValue>& method_call,
@@ -66,12 +76,7 @@ namespace flutter_inappwebview_plugin
     auto& methodName = method_call.method_name();
 
     if (string_equals(methodName, "createInAppWebView")) {
-      if (isSupported()) {
-        createInAppWebView(arguments, std::move(result));
-      }
-      else {
-        result->Error("0", "Creating an InAppWebView instance is not supported! Graphics Context is not valid!");
-      }
+      createInAppWebView(arguments, std::move(result));
     }
     else if (string_equals(methodName, "dispose")) {
       auto id = get_fl_map_value<int64_t>(*arguments, "id");
@@ -138,6 +143,12 @@ namespace flutter_inappwebview_plugin
       return;
     }
 
+    const auto graphics = acquireGraphicsContext();
+    if (!graphics) {
+      result_->Error("0", "Creating an InAppWebView instance is not supported! Graphics Context is not valid!");
+      return;
+    }
+
     RECT bounds;
     GetClientRect(flutterWindow, &bounds);
 
@@ -151,7 +162,7 @@ namespace flutter_inappwebview_plugin
       keepAliveWebViews.erase(keepAliveId.value());
       auto customPlatformView = std::make_unique<CustomPlatformView>(plugin->registrar->messenger(),
         plugin->registrar->texture_registrar(),
-        graphics_context(),
+        graphics,
         hwnd,
         std::move(webView));
       auto textureId = customPlatformView->texture_id();
@@ -220,7 +231,7 @@ namespace flutter_inappwebview_plugin
 
             auto customPlatformView = std::make_unique<CustomPlatformView>(
                 plugin->registrar->messenger(),
-                plugin->registrar->texture_registrar(), graphics_context(),
+                plugin->registrar->texture_registrar(), graphics,
                 hwnd, std::move(inAppWebView));
 
             auto textureId = customPlatformView->texture_id();

@@ -8,7 +8,7 @@ namespace flutter_inappwebview_plugin
 {
   class TextureBridgeGpu : public TextureBridge {
   public:
-    TextureBridgeGpu(GraphicsContext* graphics_context,
+    TextureBridgeGpu(const std::shared_ptr<GraphicsContext>& graphics_context,
       ABI::Windows::UI::Composition::IVisual* visual);
 
     const FlutterDesktopGpuSurfaceDescriptor* GetSurfaceDescriptor(size_t width,

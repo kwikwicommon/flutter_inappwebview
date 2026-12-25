@@ -30,13 +30,6 @@ namespace flutter_inappwebview_plugin
     std::map<int64_t, std::unique_ptr<NewWindowRequestedArgs>> windowWebViews;
     int64_t windowAutoincrementId = 0;
 
-    bool isSupported() const { return valid_; }
-    bool isGraphicsCaptureSessionSupported();
-    GraphicsContext* graphics_context() const
-    {
-      return graphics_context_.get();
-    };
-    rx::RoHelper* rohelper() const { return rohelper_.get(); }
     winrt::com_ptr<ABI::Windows::UI::Composition::ICompositor> compositor() const
     {
       return compositor_;
@@ -55,10 +48,11 @@ namespace flutter_inappwebview_plugin
     inline static std::shared_ptr<rx::RoHelper> rohelper_ = nullptr;
     inline static winrt::com_ptr<ABI::Windows::System::IDispatcherQueueController>
       dispatcher_queue_controller_;
-    inline static std::unique_ptr<GraphicsContext> graphics_context_ = nullptr;
+    std::shared_ptr<GraphicsContext> acquireGraphicsContext();
+    bool isGraphicsCaptureSessionSupported();
+    std::weak_ptr<GraphicsContext> graphics_context_;
     inline static winrt::com_ptr<ABI::Windows::UI::Composition::ICompositor> compositor_;
     WNDCLASS windowClass_ = {};
-    inline static bool valid_ = false;
   };
 }
 #endif //FLUTTER_INAPPWEBVIEW_PLUGIN_IN_APP_WEBVIEW_MANAGER_H_

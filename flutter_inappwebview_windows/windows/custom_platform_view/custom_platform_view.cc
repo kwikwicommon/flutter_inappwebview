@@ -114,7 +114,7 @@ namespace flutter_inappwebview_plugin
 
   CustomPlatformView::CustomPlatformView(flutter::BinaryMessenger* messenger,
     flutter::TextureRegistrar* texture_registrar,
-    GraphicsContext* graphics_context,
+    const std::shared_ptr<GraphicsContext>& graphics_context,
     HWND hwnd,
     std::shared_ptr<flutter_inappwebview_plugin::InAppWebView> webView)
     : hwnd_(hwnd), view(std::move(webView)), texture_registrar_(texture_registrar)
